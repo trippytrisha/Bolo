@@ -23,6 +23,8 @@ const list = (a) => a.length <= 1 ? (a[0] || "") : a.slice(0, -1).join(", ") + "
 const hash = (s) => { let h = 2166136261; for (const c of String(s).toLowerCase()) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return Math.abs(h); };
 const jitter = (seed, pct) => 1 + (((hash(seed) % 1000) / 1000) * 2 - 1) * pct;
 const timeStr = (d) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }).replace(/\s?(am|pm)/i, (m) => " " + m.trim().toUpperCase());
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const dayPart = () => { const h = new Date().getHours(); return h < 5 ? "Hey" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"; };
 const csv = (s) => String(s || "").split(/,|\band\b|\baur\b/i).map((x) => x.trim()).filter(Boolean);
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -117,9 +119,14 @@ if ("speechSynthesis" in window) {
   const loadVoices = () => (voiceList = speechSynthesis.getVoices());
   loadVoices(); speechSynthesis.onvoiceschanged = loadVoices;
 }
+// Bolo speaks with a female voice: Indian English first, then any English female voice.
+const FEMALE = /female|woman|heera|neerja|veena|lekha|kalpana|swara|aditi|raveena|priya|ananya|kajal|zira|samantha|karen|moira|tessa|fiona|victoria|susan|hazel|libby|sonia|aria|jenny|ava|allison|serena|natasha|emma|michelle|google us english/i;
+const MALE = /\bmale\b|ravi|rishi|prabhat|hemant|madhur|daniel|alex\b|david|mark|fred|tom\b|aaron|arthur|george|guy|ryan|thomas|oliver|james|google uk english male/i;
+const isFemale = (v) => FEMALE.test(v.name) && !/\bmale\b/i.test(v.name.replace(/female/i, ""));
 function pickVoice() {
-  return voiceList.find((v) => v.lang === "en-IN") || voiceList.find((v) => /India/i.test(v.name)) ||
-    voiceList.find((v) => /^en/i.test(v.lang) && /female|samantha|google/i.test(v.name)) || voiceList.find((v) => /^en/i.test(v.lang));
+  const en = voiceList.filter((v) => /^en/i.test(v.lang));
+  const india = en.filter((v) => /-IN$/i.test(v.lang) || /India/i.test(v.name));
+  return india.find(isFemale) || en.find(isFemale) || india.find((v) => !MALE.test(v.name)) || en.find((v) => !MALE.test(v.name)) || en[0];
 }
 function speak(text, then) {
   const done = () => { talkState(null, "speaking"); if (then) then(); };
@@ -127,7 +134,8 @@ function speak(text, then) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text.replace(/₹/g, "rupees ").replace(/\|7/g, " 24 7"));
   const v = pickVoice(); if (v) u.voice = v;
-  u.lang = (v && v.lang) || "en-IN"; u.rate = 1.03; u.pitch = 1.05;
+  u.lang = (v && v.lang) || "en-IN"; u.rate = 1.02;
+  u.pitch = v && isFemale(v) ? 1.08 : 1.3; // lift the pitch if the browser only has a neutral voice
   let finished = false;
   const fin = () => { if (!finished) { finished = true; clearTimeout(guard); done(); } };
   u.onend = fin; u.onerror = fin;
@@ -185,12 +193,15 @@ function showTalk(title, sub, chips = []) {
   $("talkChips").innerHTML = chips.map((c) => `<button class="chip" data-reply="${esc(c)}">${esc(c)}</button>`).join("");
   $("talkInput").value = "";
 }
-$("talkChips").addEventListener("click", (e) => { const c = e.target.closest("[data-reply]"); if (c) { stopVoice(); handle(c.dataset.reply); } });
+document.addEventListener("click", (e) => { const c = e.target.closest("[data-reply]"); if (c) { stopVoice(); handle(c.dataset.reply); } });
 $("orbTalk").addEventListener("click", () => (listening ? stopVoice() : listen()));
 $("orbHome").addEventListener("click", () => {
   voiceMode = true; ctx = null;
-  showTalk("Listening…", "Say something like “Book me a cab to college by 12:30 pm”");
-  listen();
+  const n = firstName();
+  const hi = pick([`Hi${n ? " " + n : ""}! What can I do for you?`, `Hey${n ? " " + n : ""}! What do you need today?`,
+    `${dayPart()}${n ? ", " + n : ""}! Tell me what you need.`, `Hi${n ? " " + n : ""}! Ride, food, groceries or medicines?`]);
+  showTalk(hi, "Say something like “Book me a cab to college by 12:30 pm”", HELP_CHIPS);
+  say(hi);
 });
 $("stopBtn").addEventListener("click", () => { stopVoice(); ctx = null; go("home"); });
 $("talkForm").addEventListener("submit", (e) => { e.preventDefault(); const v = $("talkInput").value.trim(); if (v) { stopVoice(); voiceMode = false; handle(v); } });
@@ -285,9 +296,14 @@ const firstName = () => (db.profile.name || "").trim().split(" ")[0];
 function smallTalk(t, text, light) {
   const n = firstName();
   const s = t.replace(/[!.,?]+/g, " ").replace(/\s+/g, " ").trim();
-  if (/^(hi+|hey+|hello+|helo|hiya|namaste|namaskar|hola|yo|sup|good (morning|afternoon|evening))( bolo)?$/.test(s)) return `Hey${n ? " " + n : ""}! What can I do for you?`;
-  if (/\b(how are you|how r u|how are u|how's it going|how you doing|kaise ho|kaisi ho|kya haal|kya hal|what's up|whats up|wassup)\b/.test(s)) return "I'm doing great, thanks for asking! Need a ride, some groceries or something to eat?";
-  if (/^(thanks|thank you|thank u|thx|ty|shukriya|dhanyavaad|dhanyawad)( so much| a lot| bolo)?$/.test(s)) return "Anytime! Just tap the orb when you need me.";
+  if (/^(hi+|hey+|hello+|helo|hiya|namaste|namaskar|hola|yo|sup|good (morning|afternoon|evening))( bolo)?$/.test(s)) return pick([`Hey${n ? " " + n : ""}! What can I do for you?`, `Hi${n ? " " + n : ""}! How can I help today?`, `Hello${n ? " " + n : ""}! Need a ride, food or groceries?`]);
+  if (/\b(how are you|how r u|how are u|how's it going|how you doing|kaise ho|kaisi ho|kya haal|kya hal|what's up|whats up|wassup)\b/.test(s)) return pick(["I'm doing great, thanks for asking! How about you?", "All good here! How's your day going?", "Main badhiya hoon! Aap batao, kya chahiye?"]);
+  if (/^(no,? that'?s all|that'?s all|nothing|nothing else|no thanks|bas|bas itna|that's it)$/.test(s)) return pick([`Okay${n ? " " + n : ""}! Have a lovely day.`, "Alright! I'm right here if you need me.", "Perfect. Tap the orb whenever you need me."]);
+  if (/\b(what are you doing|kya kar rahi ho|kya kar rahe ho|wyd)\b/.test(s)) return "Just waiting to help you! Want me to book something?";
+  if (/\b(are you a girl|are you a boy|are you male|are you female|ladki ho|ladka ho)\b/.test(s)) return "I'm Bolo, your assistant. Think of me as the friend who knows every app!";
+  if (/\b(are you real|are you human|are you a robot|are you ai)\b/.test(s)) return "I'm an AI assistant, but a friendly one! I'm here to save you time and money.";
+  if (/\b(good morning|good night|good evening|good afternoon)\b/.test(s) && s.split(" ").length <= 3) return /night/.test(s) ? `Good night${n ? " " + n : ""}! Sleep well.` : `${cap(s.match(/good \w+/)[0])}${n ? " " + n : ""}! What can I do for you?`;
+  if (/^(thanks|thank you|thank u|thx|ty|shukriya|dhanyavaad|dhanyawad)( so much| a lot| bolo)?$/.test(s)) return pick(["Anytime!", "Happy to help!", "Koi baat nahi! Anything else?"]);
   if (/^(bye|goodbye|good night|see you|see ya|tata|alvida|chalo bye)\b/.test(s)) return `Bye${n ? " " + n : ""}! I'm here whenever you need me.`;
   if (/\b(who are you|what are you|your name|tum kaun|aap kaun|what is bolo|what's bolo)\b/.test(s)) return "I'm Bolo, your voice assistant. I compare apps to book your rides and order groceries, food and medicines at the best price.";
   if (/\b(what can you do|how can you help|what do you do|help me|^help$|features|kya kar sakte)\b/.test(s)) return "I can book a cab, auto or bike, order your usual groceries, find food you're craving, and reorder your medicines, comparing the apps to get you the best deal. Just tell me what you need.";
@@ -296,7 +312,7 @@ function smallTalk(t, text, light) {
   const name = text.match(/\b(?:my name is|my name's|i am called|call me|mera naam)\s+([A-Za-z][A-Za-z ]{0,30}?)(?:\s+hai)?\s*[.!]?$/i);
   if (name) { db.profile.name = name[1].trim().split(" ").map(cap).join(" "); save(); return `Nice to meet you, ${db.profile.name}! I'll remember that.`; }
   if (/\b(what's my name|what is my name|who am i|mera naam kya)\b/.test(s)) return n ? `You're ${n}!` : "I don't know your name yet. Just say “my name is” and tell me.";
-  if (/\b(who made you|who built you|who created you|kisne banaya)\b/.test(s)) return "I was built by Trisha Rai as a student project.";
+  if (/\b(who made you|who built you|who created you|kisne banaya)\b/.test(s)) return "I was built by Trisha as a student project.";
   if (/\b(time|kitne baje|kya time)\b/.test(s) && !/\b(by|at|in)\s+\d/.test(s)) return `It's ${timeStr(new Date())}.`;
   if (/\b(date|what day|which day|today's day|aaj kya din)\b/.test(s)) return `Today is ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}.`;
   if (/\b(joke|funny|make me laugh|hasao)\b/.test(s)) return JOKES[jokeAt++ % JOKES.length];
@@ -446,18 +462,23 @@ function fillSlot(c, slot, t, text) {
     else if (/\b(home|ghar)\b/.test(t) && p.home) s.drop = p.home;
     else s.drop = cap(text.replace(/^(to|take me to|drop me (at|to)|i'?m going to|going to)\s+/i, ""));
     if (!s.when) readTime(s, t);
+    c.ack = pick([`${s.drop}, got it.`, `Okay, ${s.drop}.`, `${s.drop}. Nice.`]);
   }
-  else if (slot === "when") { readTime(s, t); if (!s.when) { s.when = "now"; } }
+  else if (slot === "when") { readTime(s, t); if (!s.when) { s.when = "now"; } c.ack = s.urgent ? "On it, I'll be quick." : "Noted."; }
   else if (slot === "bike") {
     const yes = YES.test(t) && !NO.test(t);
     p.bike = yes ? "yes" : "no"; save();
   }
-  else if (slot === "usuals") { p.usuals = text; save(); }
-  else if (slot === "dish") s.dish = text.replace(/^(i want|i'?m craving|some|craving)\s+/i, "").trim();
+  else if (slot === "usuals") { p.usuals = text; save(); c.ack = "Saved. I'll remember your usuals."; }
+  else if (slot === "dish") { s.dish = text.replace(/^(i want|i'?m craving|some|craving)\s+/i, "").trim(); c.ack = pick([`Ooh, ${s.dish}! Good choice.`, `Mmm, ${s.dish} sounds perfect.`, `${cap(s.dish)}, yum!`]); }
   else if (slot === "med") { s.med = text.trim(); if (!p.meds) { p.meds = s.med; save(); } }
 }
 
-function ask(slot, q, chips) { ctx.awaiting = slot; ctx.asked[slot] = true; ctx.lastQ = q; ctx.lastChips = chips; showTalk(q, "", chips); say(q); }
+function ask(slot, q, chips) {
+  ctx.awaiting = slot; ctx.asked[slot] = true; ctx.lastQ = q; ctx.lastChips = chips;
+  const spoken = ctx.ack ? `${ctx.ack} ${q}` : q; ctx.ack = null;
+  showTalk(spoken, "", chips); say(spoken);
+}
 
 function next() {
   const c = ctx, s = c.slots, p = db.profile;
@@ -484,7 +505,9 @@ function next() {
 }
 
 function think(fn) {
-  showTalk("Bolo is thinking…", "Checking the best options for you.");
+  const line = pick(["Checking the best options for you.", "Comparing the apps for you.", "Give me a second, finding the best deal.", "Looking across the apps…"]);
+  showTalk("Bolo is thinking…", ctx && ctx.ack ? `${ctx.ack} ${line}` : line);
+  if (ctx && ctx.ack) { speak(ctx.ack); ctx.ack = null; }
   talkState("thinking");
   const c = ctx;
   setTimeout(() => { talkState(null, "thinking"); if (ctx === c && c) fn(); }, 1500); // skip if cancelled meanwhile
@@ -784,13 +807,16 @@ function donePick() {
 function finish(line) {
   ctx = null;
   go("done");
-  speak(line);
+  const more = pick(["Anything else I can do for you?", "Need anything else?", "What else can I help with?"]);
+  $("doneBody").insertAdjacentHTML("beforeend", `<p class="sec-title">${esc(more)}</p>
+    <div class="chips left">${["Book a ride", "Order food", "Order my usuals", "No, that's all"].map((c) => `<button class="chip" data-reply="${esc(c)}">${esc(c)}</button>`).join("")}</div>`);
+  say(`${line} ${more}`);
 }
 
 /* ===================== home, activity, profile ===================== */
 function renderHome() {
   const n = db.profile.name.trim().split(" ")[0];
-  $("greet").innerHTML = `Hey ${n ? esc(n) : "there"},<br>what can I do<br>for you today?`;
+  $("greet").innerHTML = `${dayPart()}${n ? ", " + esc(n) : ""},<br>what can I do<br>for you today?`;
   $("setupCard").hidden = !!(db.profile.name && (db.profile.home || db.profile.work));
 }
 function renderActivity() {

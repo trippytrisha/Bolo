@@ -10,7 +10,7 @@ Bolo ("say it" in Hindi) is a voice assistant that gets everyday things done. Sa
 
 ## What it does
 
-**A voice agent that talks back.** Tap the orb and speak. Bolo replies out loud and asks follow-up questions only when it needs to: where to, how urgent, whether you're comfortable on a bike taxi. It understands Hinglish such as "mujhe jaldi auto chahiye". You can also tap a suggestion or type.
+**A voice agent that talks back.** Tap the orb and Bolo greets you, then listens. She replies out loud in a female voice (Indian English where your phone has one), reacts to what you say and asks follow-up questions only when it needs to: where to, how urgent, whether you're comfortable on a bike taxi. It understands Hinglish such as "mujhe jaldi auto chahiye". You can also tap a suggestion or type.
 
 **Talk about anything.** Bolo never gets stuck on one task. Say hi, ask the time, ask for a joke or ask "who is Virat Kohli" and it answers, then picks up where you left off. Change your mind mid-task ("actually I'm craving momos") and it switches; say "cancel" any time to start over. In Chrome with built-in on-device AI, open questions are answered by that model; otherwise Bolo uses quick offline replies and Wikipedia.
 
