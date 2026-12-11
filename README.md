@@ -1,8 +1,16 @@
 # Bolo
 
-**Stop using apps. Start giving instructions.**
+**An AI voice agent for everyday errands. Stop opening ten apps. Just say what you need.**
 
-Bolo ("say it" in Hindi) is a voice assistant that gets everyday things done. Say "book me a cab to college by 12:30 pm" and Bolo asks what it needs to know, compares Uber, Rapido and Ola, and books the best option. It also orders your usual groceries, finds the food you're craving and reorders your medicines.
+## What is Bolo?
+
+Bolo ("say it" in Hindi) is an AI voice agent that does the app-hopping for you. Instead of checking Uber, Ola and Rapido one by one, or comparing Blinkit, Zepto and Instamart before ordering milk, you tap the orb and talk to Bolo like a friend. She asks only what she needs to know, compares the apps, shows you the best option and gets it ready to book.
+
+**What it's for:** rides, groceries, food and medicines, the four things most people in Indian cities order from their phones every week.
+
+**Who it's for:** anyone tired of switching between apps to find the cheapest or fastest option, and anyone who finds typing and tapping through apps hard, such as parents and grandparents. It understands English and Hinglish ("mujhe jaldi auto chahiye").
+
+**How it works:** you speak, Bolo understands what you want, asks follow-up questions (where to, how urgent, cab or bike), compares prices and times across the apps, and confirms with you before anything is booked. She remembers your home, college or office, usual groceries and medicines, so she asks fewer questions each time.
 
 **Live app:** https://trippytrisha.github.io/Bolo/
 
