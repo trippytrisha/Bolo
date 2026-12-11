@@ -149,12 +149,12 @@ function listen() {
   };
   recog.onerror = (e) => {
     listening = false; markListening(false);
-    if (e.error === "not-allowed") toast("Allow microphone access to talk to Bolo");
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("Allow microphone access to talk to Bolo");
   };
   recog.onend = () => {
     listening = false; markListening(false);
     if (finalText.trim()) handle(finalText.trim());
-    else if (current === "talk" && ctx && ctx.awaiting) $("talkSub").textContent = "I didn't catch that. Tap the orb or pick an answer.";
+    else if (current === "talk") $("talkSub").textContent = "I didn't catch that. Tap the orb to try again, or type below.";
   };
   listening = true; voiceMode = true; markListening(true);
   try { recog.start(); } catch (_) { listening = false; markListening(false); }
@@ -180,6 +180,7 @@ function talkState(add, remove) {
 function showTalk(title, sub, chips = []) {
   if (current !== "talk") go("talk");
   $("talkTitle").textContent = title;
+  $("talkTitle").classList.toggle("reply", title.length > 60);
   $("talkSub").textContent = sub || "";
   $("talkChips").innerHTML = chips.map((c) => `<button class="chip" data-reply="${esc(c)}">${esc(c)}</button>`).join("");
   $("talkInput").value = "";
@@ -202,28 +203,187 @@ let ctx = null; // the conversation in progress
 const YES = /\b(yes|yeah|yep|haan|han|ha|ji|ok|okay|sure|book|confirm|order( it)?|go ahead|kar do|karo|theek|done|place)\b/i;
 const NO = /\b(no|nope|nahi|nahin|cancel|stop|mat|leave it|never ?mind)\b/i;
 
-function detectIntent(t) {
+const ESCAPE = /\b(cancel|never ?mind|nevermind|forget it|start over)\b|^(stop|restart|chhodo|chodo|rehne do|leave it)\b/;
+const QUESTION = /\?\s*$|^(what|who|whom|why|how|when|which|is|are|do|does|did|can|could|will|would|should|tell me|kya|kaun|kyun|kyu|kaise|kab|batao)\b/;
+
+// strict = only explicit keywords, so a slot answer like "chips" is not mistaken for a new request
+function detectIntent(t, strict) {
   if (/\b(medicine|medicines|dawai|dawa|dawaiyan|dawaiyaan|tablet|tablets|1mg|pharmacy|pharmeasy|apollo|refill)\b/.test(t)) return "meds";
   if (/\b(ride|cab|taxi|auto|bike|uber|ola|rapido|drop me|take me|pick me|jaana|jana|chalo|travel)\b/.test(t) || /\bgo to\b/.test(t)) return "ride";
-  if (/\b(usual|usuals|blinkit|zepto|instamart|grocer|groceries|sabzi|vegetables|ration)\b/.test(t) || findItem(t)) return "grocery";
-  if (/\b(craving|hungry|bhook|khana|food|eat|swiggy|zomato|order|dinner|lunch|breakfast|snack)\b/.test(t)) return "food";
+  if (/\b(usual|usuals|blinkit|zepto|instamart|grocer|groceries|sabzi|vegetables|ration)\b/.test(t) || (!strict && findItem(t))) return "grocery";
+  if (/\b(craving|hungry|bhook|khana|food|eat|swiggy|zomato|dinner|lunch|breakfast|snack)\b/.test(t) || (!strict && /\border\b/.test(t))) return "food";
   return null;
 }
 
-function handle(raw) {
-  const text = raw.trim();
-  const t = text.toLowerCase();
-  if (ctx && ctx.stage === "results") return onResultsReply(t, text);
-  if (ctx && ctx.awaiting) { fillSlot(ctx, ctx.awaiting, t, text); ctx.awaiting = null; return next(); }
-  const intent = detectIntent(t);
-  if (!intent) {
-    showTalk("I can help with that soon", `“${text}”`, ["Find me a ride", "Order my usuals", "Reorder my medicine", "I'm craving momos"]);
-    ctx = null;
-    return say("Right now I can book rides, order your usual groceries, get food you're craving, or reorder your medicines. What would you like?");
-  }
+function startTask(intent, t, text) {
   ctx = { intent, request: text, slots: {}, asked: {} };
   parseInitial(ctx, t, text);
   next();
+}
+
+// Is this a brand-new request of the same kind, said while results are on screen?
+function isFreshRequest(c, t, text) {
+  const probe = { intent: c.intent, slots: {} };
+  parseInitial(probe, t, text);
+  if (c.intent === "ride") return !!(probe.slots.drop && probe.slots.drop !== c.slots.drop) || probe.slots.needWork || probe.slots.needHome;
+  if (c.intent === "food") return !!(probe.slots.dish && probe.slots.dish !== c.slots.dish);
+  if (c.intent === "meds") return !!(probe.slots.med && probe.slots.med !== c.slots.med && !/\b(cheap|sasta)\b/.test(t));
+  return false;
+}
+
+function handle(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return;
+  const t = text.toLowerCase();
+  chatSeq++; // a newer message cancels any reply still being worked out
+
+  // 1. a way out from anywhere
+  if (ctx && ESCAPE.test(t)) {
+    ctx = null;
+    showTalk("Okay, cancelled.", "What else can I do for you?", HELP_CHIPS);
+    return say("Okay, cancelled. What else can I do for you?");
+  }
+
+  const strong = detectIntent(t, true);
+  const shortYes = YES.test(t) && !NO.test(t) && t.split(/\s+/).length <= 4;
+
+  // 2. a task is in progress
+  if (ctx) {
+    if (ctx.stage === "results") {
+      if (!shortYes && strong && (strong !== ctx.intent || isFreshRequest(ctx, t, text))) return startTask(strong, t, text);
+      return onResultsReply(t, text);
+    }
+    if (ctx.awaiting) {
+      if (strong && strong !== ctx.intent) return startTask(strong, t, text);
+      if (!strong && (smallTalk(t, text, true) || QUESTION.test(t))) return chat(text, t);
+      fillSlot(ctx, ctx.awaiting, t, text); ctx.awaiting = null;
+      return next();
+    }
+  }
+
+  // 3. a new task, or just a conversation
+  const intent = detectIntent(t);
+  if (intent) return startTask(intent, t, text);
+  ctx = null;
+  return chat(text, t);
+}
+
+/* ===================== conversation (anything that isn't a task) ===================== */
+const HELP_CHIPS = ["Find me a ride", "Order my usuals", "I'm craving momos", "Reorder my medicine"];
+const JOKES = [
+  "Why did the auto driver bring a ladder? Because the fare was going up.",
+  "I told my phone I needed a break. It gave me a Kit Kat ad.",
+  "Why don't skeletons order food? They have no body to eat with.",
+  "My Wi-Fi and I have a lot in common. We both stop working when nobody's watching.",
+  "Why did the tomato blush? It saw the salad dressing.",
+];
+let chatSeq = 0, jokeAt = 0;
+const firstName = () => (db.profile.name || "").trim().split(" ")[0];
+
+// Quick, offline answers. Returns a reply, or null if this isn't small talk.
+// light = only the obvious chit-chat (used while Bolo is waiting for an answer).
+function smallTalk(t, text, light) {
+  const n = firstName();
+  const s = t.replace(/[!.,?]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(hi+|hey+|hello+|helo|hiya|namaste|namaskar|hola|yo|sup|good (morning|afternoon|evening))( bolo)?$/.test(s)) return `Hey${n ? " " + n : ""}! What can I do for you?`;
+  if (/\b(how are you|how r u|how are u|how's it going|how you doing|kaise ho|kaisi ho|kya haal|kya hal|what's up|whats up|wassup)\b/.test(s)) return "I'm doing great, thanks for asking! Need a ride, some groceries or something to eat?";
+  if (/^(thanks|thank you|thank u|thx|ty|shukriya|dhanyavaad|dhanyawad)( so much| a lot| bolo)?$/.test(s)) return "Anytime! Just tap the orb when you need me.";
+  if (/^(bye|goodbye|good night|see you|see ya|tata|alvida|chalo bye)\b/.test(s)) return `Bye${n ? " " + n : ""}! I'm here whenever you need me.`;
+  if (/\b(who are you|what are you|your name|tum kaun|aap kaun|what is bolo|what's bolo)\b/.test(s)) return "I'm Bolo, your voice assistant. I compare apps to book your rides and order groceries, food and medicines at the best price.";
+  if (/\b(what can you do|how can you help|what do you do|help me|^help$|features|kya kar sakte)\b/.test(s)) return "I can book a cab, auto or bike, order your usual groceries, find food you're craving, and reorder your medicines, comparing the apps to get you the best deal. Just tell me what you need.";
+  if (light) return null;
+
+  const name = text.match(/\b(?:my name is|my name's|i am called|call me|mera naam)\s+([A-Za-z][A-Za-z ]{0,30}?)(?:\s+hai)?\s*[.!]?$/i);
+  if (name) { db.profile.name = name[1].trim().split(" ").map(cap).join(" "); save(); return `Nice to meet you, ${db.profile.name}! I'll remember that.`; }
+  if (/\b(what's my name|what is my name|who am i|mera naam kya)\b/.test(s)) return n ? `You're ${n}!` : "I don't know your name yet. Just say “my name is” and tell me.";
+  if (/\b(who made you|who built you|who created you|kisne banaya)\b/.test(s)) return "I was built by Trisha Rai as a student project.";
+  if (/\b(time|kitne baje|kya time)\b/.test(s) && !/\b(by|at|in)\s+\d/.test(s)) return `It's ${timeStr(new Date())}.`;
+  if (/\b(date|what day|which day|today's day|aaj kya din)\b/.test(s)) return `Today is ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}.`;
+  if (/\b(joke|funny|make me laugh|hasao)\b/.test(s)) return JOKES[jokeAt++ % JOKES.length];
+  if (/\b(weather|rain|baarish|barish|temperature|mausam)\b/.test(s)) return "I can't check the weather yet. If it looks like rain, I can book you a cab instead of a bike.";
+  const m = s.match(/(-?\d+(?:\.\d+)?)\s*(\+|plus|-|minus|x|\*|times|into|\/|divided by)\s*(-?\d+(?:\.\d+)?)/);
+  if (m) {
+    const a = +m[1], b = +m[3], op = m[2];
+    const r = /\+|plus/.test(op) ? a + b : /^-$|minus/.test(op) ? a - b : /x|\*|times|into/.test(op) ? a * b : b === 0 ? NaN : a / b;
+    return Number.isFinite(r) ? `That's ${Math.round(r * 1000) / 1000}.` : "I can't divide by zero!";
+  }
+  if (/\b(love you|you're (great|awesome|amazing|cute|the best)|good job|well done|nice)\b/.test(s)) return "Aww, thank you! That made my day.";
+  if (/\b(bored|boring)\b/.test(s)) return "Bored? I could order you a snack, or book a ride somewhere fun.";
+  if (/\b(sad|tired|stressed|upset|not feeling well|thak gayi|thak gaya)\b/.test(s)) return "Sorry you're feeling that way. Want me to order some chai or something comforting?";
+  if (/^(i'?m |i am )?(fine|good|great|okay|ok|badhiya|mast|theek hoon|all good)$/.test(s)) return "Glad to hear it! What can I do for you?";
+  if (/^(ok|okay|hmm+|acha|accha|achha|cool|alright|haan|ha)$/.test(s)) return "Okay! Tell me whenever you need something.";
+  return null;
+}
+
+// Chrome's built-in on-device AI, used for open questions when the browser has it. No keys, nothing leaves the phone.
+let aiSession = null, aiState = null;
+async function aiReply(text) {
+  try {
+    const LM = window.LanguageModel;
+    if (!LM) return null;
+    if (aiState === null) aiState = await LM.availability();
+    if (aiState !== "available") return null;
+    if (!aiSession) aiSession = await LM.create({ initialPrompts: [{ role: "system", content:
+      "You are Bolo, a friendly voice assistant for people in India. Reply in one or two short spoken sentences, no lists or markdown. " +
+      "You can understand Hinglish. You can book rides (Uber, Ola, Rapido), order groceries (Blinkit, Zepto, Instamart), food (Swiggy, Zomato) and medicines (Tata 1mg, PharmEasy, Apollo 24|7). " +
+      "You cannot browse the web or check live information such as news or weather; say so honestly if asked." }] });
+    const out = await Promise.race([aiSession.prompt(text), new Promise((_, r) => setTimeout(() => r(new Error("slow")), 15000))]);
+    const s = String(out || "").replace(/[*#_`]/g, "").trim();
+    return s ? s.slice(0, 400) : null;
+  } catch (_) { aiSession = null; return null; }
+}
+
+// For "who is / what is" questions, a short answer from Wikipedia (free, no key).
+async function wikiReply(t) {
+  const q = t.replace(/[?!.]+$/g, "").replace(/^(hey |hi |ok )?(bolo,? )?/, "")
+    .replace(/^(tell me about|do you know|can you tell me|what is|what's|whats|what are|who is|who's|who was|who are|where is|where's|define|meaning of|kya hai|kaun hai)\s+/, "")
+    .replace(/^(a|an|the)\s+/, "").replace(/\s+(kya hai|kaun hai|hai)$/, "").trim();
+  if (!/^(who|what|whats|where|tell me about|define|meaning of)\b|(kya|kaun) hai\??$/.test(t)) return null;
+  if (q.length < 2 || q.split(" ").length > 8 || /^(it|this|that|you|your|u|me|my|i|we|there|up|happening|going on)\b/.test(q)) return null;
+  try {
+    const url = "https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&redirects=1&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exsentences=2&gsrsearch=" + encodeURIComponent(q);
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch(url, { signal: ctl.signal }); clearTimeout(tm);
+    const pages = (await r.json()).query?.pages;
+    const ex = pages && Object.values(pages)[0]?.extract;
+    if (!ex || /may refer to/.test(ex)) return null;
+    return ex.replace(/\s*\([^()]*\)/g, "").replace(/\s+/g, " ").trim().slice(0, 320);
+  } catch (_) { return null; }
+}
+
+function fallbackReply() {
+  return "I'm not sure about that one yet. I'm best at booking rides and ordering groceries, food and medicines. Want help with one of those?";
+}
+
+// Reply to something that isn't a task, then pick the conversation back up where it was.
+async function chat(text, t) {
+  const quick = smallTalk(t, text);
+  if (quick) return replyInContext(quick, text);
+  const id = ++chatSeq;
+  const onResults = ctx && ctx.stage === "results";
+  if (onResults) $("resBolo").textContent = "…";
+  else { showTalk("Bolo is thinking…", `“${text}”`); talkState("thinking"); }
+  let ai = await aiReply(text);
+  if (!ai && id === chatSeq && QUESTION.test(t)) ai = await wikiReply(t);
+  if (id !== chatSeq) return; // the user has already moved on
+  talkState(null, "thinking");
+  replyInContext(ai || fallbackReply(), text);
+}
+
+function replyInContext(line, text) {
+  const c = ctx;
+  if (c && c.stage === "results") {
+    const o = c.options && c.options[c.sel];
+    const back = c.intent === "ride" && o ? `Shall I book the ${rideLabel(o)}? Say yes, or no to cancel.` : "Shall I place the order? Say yes, or no to cancel.";
+    $("resBolo").textContent = line;
+    return say(`${line} ${back}`);
+  }
+  if (c && c.awaiting) {
+    showTalk(line, c.lastQ, c.lastChips);
+    return say(`${line} ${c.lastQ}`);
+  }
+  showTalk(line, `“${text}”`, HELP_CHIPS);
+  say(line);
 }
 
 /* ---------- slot filling ---------- */
@@ -260,7 +420,7 @@ function readDrop(s, t, text) {
   const p = db.profile;
   if (/\b(college|office|work|campus|uni|university)\b/.test(t)) { s.drop = p.work || null; if (!p.work) s.needWork = true; return; }
   if (/\b(home|ghar)\b/.test(t)) { s.drop = p.home || null; if (!p.home) s.needHome = true; return; }
-  const m = text.match(/\b(?:to|till|until|for)\s+(?!be\b|book\b|go\b)([A-Za-z0-9][\w\s,'.-]{1,40}?)(?=\s+(?:by|at|in|urgently|now|asap|right|please|before)\b|[.!?]|$)/i);
+  const m = text.match(/\b(?:to|till|until|for)\s+(?!be\b|book\b|go\b)([A-Za-z0-9][\w\s,'.-]{1,40}?)(?=\s+(?:by|at|in|urgently|now|asap|right|please|before|instead)\b|[.!?]|$)/i);
   if (m) s.drop = cap(m[1].trim());
 }
 function readTime(s, t) {
@@ -297,7 +457,7 @@ function fillSlot(c, slot, t, text) {
   else if (slot === "med") { s.med = text.trim(); if (!p.meds) { p.meds = s.med; save(); } }
 }
 
-function ask(slot, q, chips) { ctx.awaiting = slot; ctx.asked[slot] = true; showTalk(q, "", chips); say(q); }
+function ask(slot, q, chips) { ctx.awaiting = slot; ctx.asked[slot] = true; ctx.lastQ = q; ctx.lastChips = chips; showTalk(q, "", chips); say(q); }
 
 function next() {
   const c = ctx, s = c.slots, p = db.profile;
@@ -326,7 +486,8 @@ function next() {
 function think(fn) {
   showTalk("Bolo is thinking…", "Checking the best options for you.");
   talkState("thinking");
-  setTimeout(() => { talkState(null, "thinking"); fn(); }, 1500);
+  const c = ctx;
+  setTimeout(() => { talkState(null, "thinking"); if (ctx === c && c) fn(); }, 1500); // skip if cancelled meanwhile
 }
 
 /* ===================== results ===================== */
@@ -363,7 +524,12 @@ function onResultsReply(t, text) {
     if (i >= 0 && !YES.test(t)) { c.sel = i; renderPicks(); return say(`${c.options[i].place || c.options[i].app} it is. Shall I order?`); }
   }
   if (YES.test(t)) return confirmCtx();
-  say("Sorry, should I go ahead? You can say yes, no, or pick a different option.");
+  // on food results, a short unmatched reply like "momos" or "biryani instead" means a different dish
+  if (c.intent === "food" && !QUESTION.test(t) && !smallTalk(t, text) && t.split(/\s+/).length <= 3) {
+    const ask = "I'm craving " + text.replace(/\b(instead|please|actually|no|nahi)\b/gi, "").replace(/\s+/g, " ").trim();
+    return startTask("food", ask.toLowerCase(), ask);
+  }
+  return chat(text, t); // anything else: answer it, then remind what's pending
 }
 
 /* ---------- rides ---------- */
